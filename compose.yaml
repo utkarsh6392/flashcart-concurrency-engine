@@ -1,0 +1,239 @@
+name: flashcart
+
+x-backend-common: &backend-common
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  networks:
+    - flashcart-net
+  depends_on:
+    database:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  healthcheck:
+    test:
+      [
+        "CMD",
+        "node",
+        "-e",
+        "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      ]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 15s
+  deploy:
+    resources:
+      limits:
+        cpus: "0.75"
+        memory: 256M
+
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+    container_name: flashcart-nginx
+    hostname: flashcart-nginx
+    ports:
+      - "8080:80"
+    depends_on:
+      backend-1:
+        condition: service_healthy
+      backend-2:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - flashcart-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+
+  backend-1:
+    <<: *backend-common
+    container_name: flashcart-api-1
+    hostname: flashcart-api-1
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      NODE_NAME: flashcart-api-1
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-flashcart}
+      POSTGRES_USER: ${POSTGRES_USER:-flashcart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flashcart_secret_2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+
+  backend-2:
+    <<: *backend-common
+    container_name: flashcart-api-2
+    hostname: flashcart-api-2
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      NODE_NAME: flashcart-api-2
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-flashcart}
+      POSTGRES_USER: ${POSTGRES_USER:-flashcart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flashcart_secret_2026}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+
+  redis:
+    image: redis:7-alpine
+    container_name: flashcart-redis
+    hostname: flashcart-redis
+    command:
+      [
+        "redis-server",
+        "--maxmemory",
+        "128mb",
+        "--maxmemory-policy",
+        "noeviction",
+        "--save",
+        ""
+      ]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - flashcart-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 192M
+
+  database:
+    image: postgres:16-alpine
+    container_name: flashcart-db
+    hostname: flashcart-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-flashcart}
+      POSTGRES_USER: ${POSTGRES_USER:-flashcart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flashcart_secret_2026}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-flashcart} -d ${POSTGRES_DB:-flashcart}"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - flashcart-net
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+
+  backup:
+    build:
+      context: ./backup
+      dockerfile: Dockerfile
+    container_name: flashcart-backup
+    hostname: flashcart-backup
+    environment:
+      POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-flashcart}
+      POSTGRES_USER: ${POSTGRES_USER:-flashcart}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-flashcart_secret_2026}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-300}
+      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
+    volumes:
+      - ./backups:/backups
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - flashcart-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: flashcart-prometheus
+    hostname: flashcart-prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      backend-1:
+        condition: service_healthy
+      backend-2:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - flashcart-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: flashcart-grafana
+    hostname: flashcart-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-flashcart}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/flashcart-dashboard.json
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+    networks:
+      - flashcart-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+networks:
+  flashcart-net:
+    name: flashcart-net
+    driver: bridge
+
+volumes:
+  postgres_data:
+    name: flashcart_postgres_data
+  prometheus_data:
+    name: flashcart_prometheus_data
+  grafana_data:
+    name: flashcart_grafana_data

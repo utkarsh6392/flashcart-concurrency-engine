@@ -1,0 +1,15 @@
+{
+  "name": "flashcart-api",
+  "version": "1.0.0",
+  "description": "High-concurrency flash sale and ticketing API with Redis atomic inventory locks",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.1",
+    "ioredis": "^5.4.1",
+    "pg": "^8.13.1",
+    "prom-client": "^15.1.3"
+  }
+}

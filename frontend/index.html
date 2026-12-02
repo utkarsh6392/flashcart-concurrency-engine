@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FlashCart — High-Concurrency Inventory & Ticketing Engine</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="telemetry-bar" aria-label="System Telemetry">
+    <div class="container telemetry-inner">
+      <div class="brand-group">
+        <span class="brand-mark">FlashCart</span>
+        <span class="brand-divider">/</span>
+        <span class="brand-sub">Concurrency Engine</span>
+      </div>
+
+      <div class="telemetry-metrics">
+        <div class="telemetry-item">
+          <span class="telemetry-label">Active Node</span>
+          <span class="telemetry-value mono" id="tel-node">--</span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Redis</span>
+          <span class="telemetry-status">
+            <span class="status-dot" id="dot-redis"></span>
+            <span class="telemetry-value" id="tel-redis">Checking</span>
+          </span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">PostgreSQL</span>
+          <span class="telemetry-status">
+            <span class="status-dot" id="dot-postgres"></span>
+            <span class="telemetry-value" id="tel-postgres">Checking</span>
+          </span>
+        </div>
+        <div class="telemetry-item">
+          <span class="telemetry-label">Last Latency</span>
+          <span class="telemetry-value mono" id="tel-latency">-- ms</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <section class="section">
+      <div class="section-header">
+        <div>
+          <h1>Flash Sale Inventory</h1>
+          <p class="section-subtitle">
+            Stock counters are enforced atomically in Redis via Lua scripting prior to PostgreSQL order persistence.
+          </p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-secondary" id="btn-refresh">Refresh State</button>
+        </div>
+      </div>
+
+      <div class="inventory-grid" id="inventory-grid" aria-live="polite"></div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <div>
+          <h2>Concurrency Stress-Test</h2>
+          <p class="section-subtitle">
+            Dispatch 100 parallel checkout requests through Nginx round-robin load balancing to validate zero overselling.
+          </p>
+        </div>
+      </div>
+
+      <div class="card stress-panel">
+        <div class="stress-controls">
+          <div class="field-group">
+            <label for="stress-item-select" class="field-label">Target Inventory Item</label>
+            <select id="stress-item-select" class="select-input"></select>
+          </div>
+          <button type="button" class="btn btn-primary" id="btn-run-spike">
+            Run 100-User Spike
+          </button>
+        </div>
+
+        <div class="stress-results" id="stress-results" hidden>
+          <div class="ledger-metrics">
+            <div class="metric-cell">
+              <span class="metric-label">Total Requests</span>
+              <span class="metric-value mono" id="res-total">100</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Confirmed Orders</span>
+              <span class="metric-value mono text-ok" id="res-confirmed">0</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Oversold Units</span>
+              <span class="metric-value mono text-ok" id="res-oversold">0</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Rejected (409 Sold Out)</span>
+              <span class="metric-value mono text-err" id="res-rejected">0</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-label">Average Latency</span>
+              <span class="metric-value mono" id="res-latency">0.0 ms</span>
+            </div>
+          </div>
+
+          <div class="split-ledger">
+            <div class="split-header">
+              <span class="metric-label">Nginx Upstream Distribution</span>
+              <span class="mono split-summary" id="res-split-text">--</span>
+            </div>
+            <div class="split-bar" role="img" aria-label="Request distribution between api-1 and api-2">
+              <div class="split-segment segment-a" id="split-bar-1" style="width: 50%"></div>
+              <div class="split-segment segment-b" id="split-bar-2" style="width: 50%"></div>
+            </div>
+            <div class="split-legend mono">
+              <span><span class="legend-swatch swatch-a"></span>flashcart-api-1: <strong id="res-node-1">0</strong></span>
+              <span><span class="legend-swatch swatch-b"></span>flashcart-api-2: <strong id="res-node-2">0</strong></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="section-header">
+        <div>
+          <h2>Confirmed Orders Ledger</h2>
+          <p class="section-subtitle">
+            Authoritative order records committed to PostgreSQL. Showing <span class="mono" id="orders-count">0</span> confirmed orders.
+          </p>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="btn btn-subtle-danger" id="btn-reset">Reset Inventory</button>
+        </div>
+      </div>
+
+      <div class="card table-card">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Order ID</th>
+                <th>Item</th>
+                <th>Buyer Ref</th>
+                <th>Handled By Node</th>
+                <th class="align-right">Timestamp (UTC)</th>
+              </tr>
+            </thead>
+            <tbody id="orders-tbody">
+              <tr>
+                <td colspan="5" class="empty-cell">No confirmed orders recorded.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="page-footer">
+    <div class="container footer-inner">
+      <span>FlashCart Multi-Container Reference Architecture</span>
+      <span class="mono footer-links">
+        <a href="http://localhost:9090" target="_blank" rel="noopener noreferrer">Prometheus :9090</a>
+        <span>/</span>
+        <a href="http://localhost:3000" target="_blank" rel="noopener noreferrer">Grafana :3000</a>
+      </span>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+@"
+.env
+backups/*.sql
+backend/node_modules/
+.DS_Store
+"@ | Out-File -Encoding utf8 .gitignore
